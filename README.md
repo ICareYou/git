@@ -1,3 +1,15 @@
+构建成功关键:
+===============
+export GIT_VERSION=2.52.0
+# 完整 Windows 版本号 
+export GIT_FOR_WINDOWS_VERSION=2.52.0.windows.1
+# 确保是正式版，无快照标记
+export NO_SNAPSHOT=1
+
+sdk build git-and-installer 2.52.0.windows.1
+
+------------------------------------------ 
+
 Git for Windows
 ===============
 
