@@ -41,6 +41,7 @@
 #include "trace.h"
 #include "trace2.h"
 #include "bundle-uri.h"
+#include "hook.h"
 
 #define FORCED_UPDATES_DELAY_WARNING_IN_MS (10 * 1000)
 
@@ -1530,6 +1531,90 @@ static int backfill_tags(struct display_state *display_state,
 	return retcode;
 }
 
+static int run_pre_fetch_hook(struct transport *transport)
+{
+	int ret = 0, x;
+	struct child_process proc = CHILD_PROCESS_INIT;
+	struct strbuf buf;
+	const char *hook_path = find_hook(the_repository, "pre-fetch");
+
+	// 核心修复：显式标记 transport 参数未使用，消除警告
+	(void)transport;
+
+	if (!hook_path)
+		return 0;
+
+	strvec_push(&proc.args, hook_path);
+
+	proc.in = -1;
+	proc.trace2_hook_name = "pre-fetch";
+
+	if (start_command(&proc)) {
+		finish_command(&proc);
+		return -1;
+	}
+
+	sigchain_push(SIGPIPE, SIG_IGN);
+
+	strbuf_init(&buf, 256);
+
+	strbuf_release(&buf);
+
+	x = close(proc.in);
+	if (!ret)
+		ret = x;
+
+	sigchain_pop(SIGPIPE);
+
+	x = finish_command(&proc);
+	if (!ret)
+		ret =x;
+
+	return ret;
+}
+
+static int run_post_fetch_hook(struct transport *transport)
+{
+	int ret = 0, x;
+	struct child_process proc = CHILD_PROCESS_INIT;
+	struct strbuf buf;
+	const char *hook_path = find_hook(the_repository, "post-fetch");
+
+	// 核心修复：显式标记 transport 参数未使用，消除警告
+	(void)transport;
+
+	if (!hook_path)
+		return 0;
+
+	strvec_push(&proc.args, hook_path);
+
+	proc.in = -1;
+	proc.trace2_hook_name = "post-fetch";
+
+	if (start_command(&proc)) {
+        	finish_command(&proc);
+        	return -1;
+        }
+
+        sigchain_push(SIGPIPE, SIG_IGN);
+
+        strbuf_init(&buf, 256);
+
+        strbuf_release (&buf) ;
+
+        x = close(proc.in);
+        if (!ret)
+        	ret= x;
+
+        sigchain_pop (SIGPIPE) ;
+
+        x = finish_command(&proc);
+        if (!ret)
+        	ret = x;
+
+        return ret;
+}
+
 static const char *strip_refshead(const char *name){
 	skip_prefix(name, "refs/heads/", &name);
 	return name;
@@ -1701,6 +1786,10 @@ static int do_fetch(struct transport *transport,
 	struct fetch_head fetch_head = { 0 };
 	struct strbuf err = STRBUF_INIT;
 	int do_set_head = 0;
+
+	if (run_pre_fetch_hook(transport)) {
+		die(_("pre-fetch hook run fail."));
+	}
 
 	if (tags == TAGS_DEFAULT) {
 		if (transport->remote->fetch_tags == 2)
@@ -1960,6 +2049,8 @@ cleanup:
 			error("%s", err.buf);
 		transaction = NULL;
 	}
+
+	run_post_fetch_hook(transport);
 
 	if (transaction)
 		ref_transaction_free(transaction);

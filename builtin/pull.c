@@ -31,6 +31,8 @@
 #include "wt-status.h"
 #include "commit-reach.h"
 #include "sequencer.h"
+#include "hook.h"
+#include "sigchain.h"
 
 /**
  * Parses the value of --rebase. If value is a false value, returns
@@ -995,6 +997,90 @@ static void show_advice_pull_non_ff(void)
 		 "invocation.\n"));
 }
 
+static int run_pre_pull_hook(const char *repo)
+{
+	int ret = 0, x;
+	struct child_process proc = CHILD_PROCESS_INIT;
+	struct strbuf buf;
+	const char *hook_path = find_hook(the_repository, "pre-pull");
+
+	(void)repo;
+
+	if (!hook_path)
+		return 0;
+
+	strvec_push(&proc.args, hook_path) ;
+	// strvec_push(&proc.args, repo);
+
+	proc.in = -1;
+	proc.trace2_hook_name = "pre-pull";
+
+	if (start_command(&proc)) {
+		finish_command(&proc);
+		return -1;
+	}
+
+	sigchain_push(SIGPIPE, SIG_IGN);
+
+	strbuf_init(&buf, 256);
+
+	strbuf_release(&buf);
+
+	x = close(proc.in);
+	if (!ret)
+		ret = x;
+
+	sigchain_pop(SIGPIPE);
+
+	x = finish_command(&proc);
+	if (!ret)
+		ret = x;
+
+	return ret;
+}
+
+static int run_post_pull_hook(const char *repo)
+{
+	int ret = 0, x;
+        struct child_process proc = CHILD_PROCESS_INIT;
+        struct strbuf buf;
+        const char *hook_path = find_hook(the_repository, "post-pull");
+
+        (void)repo;
+
+        if (!hook_path)
+        	return 0;
+
+        strvec_push(&proc.args, hook_path);
+        // strvec_push(&proc.args, repo);
+
+        proc.in = -1;
+        proc.trace2_hook_name = "post-pull";
+
+        if (start_command(&proc)) {
+        	finish_command(&proc);
+        	return -1;
+        }
+
+        sigchain_push(SIGPIPE, SIG_IGN);
+
+        strbuf_init (&buf, 256);
+
+        strbuf_release(&buf);
+
+        x = close(proc.in);
+        if (!ret)
+        	ret = x;
+
+        sigchain_pop (SIGPIPE);
+
+        x = finish_command(&proc);
+        if (!ret)
+        	ret = x;
+
+        return ret;
+}
+
 int cmd_pull(int argc,
 	     const char **argv,
 	     const char *prefix,
@@ -1034,6 +1120,10 @@ int cmd_pull(int argc,
 
 	parse_repo_refspecs(argc, argv, &repo, &refspecs);
 
+	if (run_pre_pull_hook(repo)) {
+		die(_("pre-pull hook run fail."));
+	}
+
 	if (!opt_ff) {
 		opt_ff = xstrdup_or_null(config_get_ff());
 		/*
@@ -1056,11 +1146,15 @@ int cmd_pull(int argc,
 	if (opt_rebase < 0)
 		opt_rebase = config_get_rebase(&rebase_unspecified);
 
-	if (repo_read_index_unmerged(the_repository))
+	if (repo_read_index_unmerged(the_repository)) {
+		run_post_pull_hook(repo);
 		die_resolve_conflict("pull");
+	}
 
-	if (file_exists(git_path_merge_head(the_repository)))
+	if (file_exists(git_path_merge_head(the_repository))) {
+		run_post_pull_hook(repo);
 		die_conclude_merge();
+	}
 
 	if (repo_get_oid(the_repository, "HEAD", &orig_head))
 		oidclr(&orig_head, the_repository->hash_algo);
@@ -1069,8 +1163,10 @@ int cmd_pull(int argc,
 		if (opt_autostash == -1)
 			opt_autostash = config_rebase_autostash;
 
-		if (is_null_oid(&orig_head) && !is_index_unborn(the_repository->index))
+		if (is_null_oid(&orig_head) && !is_index_unborn(the_repository->index)) {
+			run_post_pull_hook(repo);
 			die(_("Updating an unborn branch with changes added to the index."));
+		}
 
 		if (!opt_autostash)
 			require_clean_work_tree(the_repository,
@@ -1081,11 +1177,15 @@ int cmd_pull(int argc,
 			oidclr(&rebase_fork_point, the_repository->hash_algo);
 	}
 
-	if (run_fetch(repo, refspecs))
+	if (run_fetch(repo, refspecs)) {
+		run_post_pull_hook(repo);
 		return 1;
+	}
 
-	if (opt_dry_run)
+	if (opt_dry_run) {
+		run_post_pull_hook(repo);
 		return 0;
+	}
 
 	if (repo_get_oid(the_repository, "HEAD", &curr_head))
 		oidclr(&curr_head, the_repository->hash_algo);
@@ -1105,31 +1205,41 @@ int cmd_pull(int argc,
 			"commit %s."), oid_to_hex(&orig_head));
 
 		if (checkout_fast_forward(the_repository, &orig_head,
-					  &curr_head, 0))
+					  &curr_head, 0)) {
+			run_post_pull_hook(repo);
 			die(_("Cannot fast-forward your working tree.\n"
 				"After making sure that you saved anything precious from\n"
 				"$ git diff %s\n"
 				"output, run\n"
 				"$ git reset --hard\n"
 				"to recover."), oid_to_hex(&orig_head));
+		}
 	}
 
 	get_merge_heads(&merge_heads);
 
-	if (!merge_heads.nr)
+	if (!merge_heads.nr) {
+		run_post_pull_hook(repo);
 		die_no_merge_candidates(repo, refspecs);
+	}
 
 	if (is_null_oid(&orig_head)) {
-		if (merge_heads.nr > 1)
+		if (merge_heads.nr > 1) {
+			run_post_pull_hook(repo);
 			die(_("Cannot merge multiple branches into empty head."));
+		}
 		ret = pull_into_void(merge_heads.oid, &curr_head);
 		goto cleanup;
 	}
 	if (merge_heads.nr > 1) {
-		if (opt_rebase)
+		if (opt_rebase) {
+			run_post_pull_hook(repo);
 			die(_("Cannot rebase onto multiple branches."));
-		if (opt_ff && !strcmp(opt_ff, "--ff-only"))
+		}
+		if (opt_ff && !strcmp(opt_ff, "--ff-only")) {
+			run_post_pull_hook(repo);
 			die(_("Cannot fast-forward to multiple branches."));
+		}
 	}
 
 	can_ff = get_can_ff(&orig_head, &merge_heads);
@@ -1137,13 +1247,16 @@ int cmd_pull(int argc,
 
 	/* ff-only takes precedence over rebase */
 	if (opt_ff && !strcmp(opt_ff, "--ff-only")) {
-		if (divergent)
+		if (divergent) {
+			run_post_pull_hook(repo);
 			die_ff_impossible();
+		}
 		opt_rebase = REBASE_FALSE;
 	}
 	/* If no action specified and we can't fast forward, then warn. */
 	if (!opt_ff && rebase_unspecified && divergent) {
 		show_advice_pull_non_ff();
+		run_post_pull_hook(repo);
 		die(_("Need to specify how to reconcile divergent branches."));
 	}
 
@@ -1155,9 +1268,11 @@ int cmd_pull(int argc,
 
 		if ((recurse_submodules == RECURSE_SUBMODULES_ON ||
 		     recurse_submodules == RECURSE_SUBMODULES_ON_DEMAND) &&
-		    submodule_touches_in_range(the_repository, &upstream, &curr_head))
+		    submodule_touches_in_range(the_repository, &upstream, &curr_head)) {
+		    	run_post_pull_hook(repo);
 			die(_("cannot rebase with locally recorded submodule modifications"));
-
+		}
+		run_post_pull_hook(repo);
 		if (can_ff) {
 			/* we can fast-forward this without invoking rebase */
 			free(opt_ff);
@@ -1173,6 +1288,7 @@ int cmd_pull(int argc,
 
 		goto cleanup;
 	} else {
+		run_post_pull_hook(repo);
 		ret = run_merge();
 		if (!ret && (recurse_submodules == RECURSE_SUBMODULES_ON ||
 			     recurse_submodules == RECURSE_SUBMODULES_ON_DEMAND))

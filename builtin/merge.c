@@ -51,6 +51,7 @@
 #include "commit-reach.h"
 #include "wt-status.h"
 #include "commit-graph.h"
+#include "sigchain.h"
 
 #define DEFAULT_TWOHEAD (1<<0)
 #define DEFAULT_OCTOPUS (1<<1)
@@ -1359,6 +1360,45 @@ static int merging_a_throwaway_tag(struct commit *commit)
 	return is_throwaway_tag;
 }
 
+static int run_pre_merge_hook(void)
+{
+	int ret = 0, x;
+        struct child_process proc = CHILD_PROCESS_INIT;
+        struct strbuf buf;
+        const char *hook_path = find_hook(the_repository, "pre-merge");
+        if (!hook_path)
+        	return 0;
+
+        strvec_push(&proc.args, hook_path);
+        // strvec_push(&proc.args, repo) ;
+
+        proc.in = -1;
+        proc.trace2_hook_name = "pre-merge";
+
+        if (start_command(&proc)) {
+        	finish_command(&proc);
+        	return -1;
+        }
+
+        sigchain_push(SIGPIPE, SIG_IGN);
+
+        strbuf_init(&buf, 256);
+
+        strbuf_release(&buf);
+
+        x = close(proc.in);
+        if (!ret)
+        	ret = x;
+
+        sigchain_pop(SIGPIPE);
+
+        x = finish_command(&proc);
+        if (!ret)
+        	ret = x;
+
+        return ret;
+}
+
 int cmd_merge(int argc,
 	      const char **argv,
 	      const char *prefix,
@@ -1375,6 +1415,10 @@ int cmd_merge(int argc,
 	void *branch_to_free;
 	int orig_argc = argc;
 	int merge_log_config = -1;
+
+	if (run_pre_merge_hook()) {
+		die(_("pre-merge hook run fail."));
+	}
 
 	show_usage_with_options_if_asked(argc, argv,
 					 builtin_merge_usage, builtin_merge_options);
