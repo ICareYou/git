@@ -13,6 +13,11 @@ hooks = [
   'push-to-checkout.sample',
   'sendemail-validate.sample',
   'update.sample',
+  'post-fetch.sample',
+  'post-pull.sample',
+  'pre-fetch.sample',
+  'pre-merge.sample',
+  'pre-pull.sample'
 ]
 
 foreach hook : hooks

@@ -49,6 +49,12 @@ TEMPLATES += hooks/push-to-checkout.sample
 TEMPLATES += hooks/sendemail-validate.sample
 TEMPLATES += hooks/update.sample
 TEMPLATES += info/exclude
+TEMPLATES += hooks/post-fetch.sample
+TEMPLATES += hooks/post-pull.sample
+TEMPLATES += hooks/pre-fetch.sample
+TEMPLATES += hooks/pre-merge.sample
+TEMPLATES += hooks/pre-pull.sample
+
 
 boilerplates.made: $(TEMPLATES)
 	$(QUIET)umask 022 && for template in $(TEMPLATES); \
